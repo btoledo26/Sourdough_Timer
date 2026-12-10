@@ -483,6 +483,7 @@ body {
   #elapsed-display {
     gap: 2px;
     padding-left: 4px;
+    margin-top: 10px;
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
@@ -493,5 +494,9 @@ body {
     font-size: 30px;
     margin-right: 1px;
     flex-shrink: 0;
+  }
+
+  #plusSign {
+    margin-bottom: -5px;
   }
 }

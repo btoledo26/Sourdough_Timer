@@ -523,7 +523,9 @@ function Timer({ id }) {
         </div>
       ) : completedAt !== null ? (
         <div id="elapsed-display" className="timer-fields">
-          <span className="time-strings">+</span>
+          <span id="plusSign" className="time-strings">
+            +
+          </span>
 
           <span className="time-strings">
             {String(Math.floor(elapsedMS / 3600000)).padStart(2, "0")}

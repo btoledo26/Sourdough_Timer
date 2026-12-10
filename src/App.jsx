@@ -13,24 +13,89 @@ function DecrementFoldsButton({ onClick }) {
   return <button onClick={onClick}>-</button>;
 }
 
-function Timer() {
-  const [hours, setHours] = useState("00");
-  const [minutes, setMinutes] = useState("00");
-  const [seconds, setSeconds] = useState("00");
-  const [isRunning, setIsRunning] = useState(false);
-  const [remainingMS, setRemainingMS] = useState(0);
-  const initialEndTimeRef = useRef(null); //the time the timer should end, used to reset timer
-  const endTimeRef = useRef(null); //the time the timer should end
+function Timer({ id }) {
+  // Each timer gets its own localStorage key based on its UUID.
+  const storageKey = `sourdough-timer-${id}`;
+
+  // Load this timer's saved state.
+  const [timerState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      return saved ? JSON.parse(saved) : null;
+    } catch (error) {
+      console.error("Failed to load timer:", error);
+      return null;
+    }
+  });
+
+  const savedState = timerState;
+
+  // Restore the timer's running state using its saved end time.
+  const restoredEndTime = savedState?.endTime ?? null;
+
+  const restoredIsRunning =
+    Boolean(savedState?.isRunning) &&
+    restoredEndTime !== null &&
+    restoredEndTime > Date.now();
+
+  const restoredRemainingMS = restoredIsRunning
+    ? restoredEndTime - Date.now()
+    : savedState?.isRunning
+      ? 0
+      : (savedState?.remainingMS ?? 0);
+
+  const [hours, setHours] = useState(savedState?.hours ?? "00");
+  const [minutes, setMinutes] = useState(savedState?.minutes ?? "00");
+  const [seconds, setSeconds] = useState(savedState?.seconds ?? "00");
+
+  const [isRunning, setIsRunning] = useState(restoredIsRunning);
+  const [remainingMS, setRemainingMS] = useState(restoredRemainingMS);
+
+  const initialEndTimeRef = useRef(
+    savedState?.initialDuration ?? restoredRemainingMS,
+  );
+
+  const endTimeRef = useRef(restoredIsRunning ? restoredEndTime : null);
+
   const audioRef = useRef(null);
+
+  // Save this timer's state to its own localStorage key.
+  function SaveTimerState(overrides = {}) {
+    const stateToSave = {
+      hours,
+      minutes,
+      seconds,
+      isRunning,
+      remainingMS,
+      endTime: isRunning ? endTimeRef.current : null,
+      initialDuration: initialEndTimeRef.current,
+      ...overrides,
+    };
+
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(stateToSave));
+    } catch (error) {
+      console.error("Failed to save timer:", error);
+    }
+  }
+
+  // Save when the timer's settings or running state change.
+  // We intentionally don't save on every 250ms countdown update.
+  useEffect(() => {
+    SaveTimerState();
+  }, [hours, minutes, seconds, isRunning]);
 
   useEffect(() => {
     if (!isRunning) return;
 
     const updateTimer = () => {
       const remainingTime = Math.max(0, endTimeRef.current - Date.now());
+
       setRemainingMS(remainingTime);
 
       if (remainingTime === 0) {
+        endTimeRef.current = null;
+        setRemainingMS(0);
         setIsRunning(false);
 
         if (audioRef.current) {
@@ -41,8 +106,8 @@ function Timer() {
       }
     };
 
-    const intervalId = setInterval(updateTimer, 250); //checks the countdown every 250ms
-    updateTimer(); //immediate call to update timer as it starts
+    const intervalId = setInterval(updateTimer, 250);
+    updateTimer();
 
     return () => clearInterval(intervalId);
   }, [isRunning]);
@@ -55,6 +120,7 @@ function Timer() {
     } else {
       const durationMS =
         (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) * 1000;
+
       if (durationMS <= 0) return;
 
       initialEndTimeRef.current = durationMS;
@@ -71,16 +137,16 @@ function Timer() {
     const remaining = Math.max(0, endTimeRef.current - Date.now());
 
     setRemainingMS(remaining);
+    endTimeRef.current = null;
 
-    // Calculate the current time remaining
-    const remainingHours = Math.floor(remainingMS / 3600000);
-    const remainingMinutes = Math.floor((remainingMS % 3600000) / 60000);
-    const remainingSeconds = Math.floor((remainingMS % 60000) / 1000);
+    const remainingHours = Math.floor(remaining / 3600000);
+    const remainingMinutes = Math.floor((remaining % 3600000) / 60000);
+    const remainingSeconds = Math.floor((remaining % 60000) / 1000);
 
-    // Update the input fields
     setHours(String(remainingHours).padStart(2, "0"));
     setMinutes(String(remainingMinutes).padStart(2, "0"));
     setSeconds(String(remainingSeconds).padStart(2, "0"));
+
     setIsRunning(false);
   }
 
@@ -94,14 +160,25 @@ function Timer() {
 
   function ResetTimer() {
     const duration = initialEndTimeRef.current ?? 0;
+
+    if (duration <= 0) return;
+
     endTimeRef.current = Date.now() + duration;
-    setRemainingMS(duration); // Restore the duration captured when the timer was started
-    setIsRunning(true); //ensures restart even when paused
+
+    setRemainingMS(duration);
+    setIsRunning(true);
 
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
+
+    // Explicitly save because the timer might already be running.
+    SaveTimerState({
+      remainingMS: duration,
+      isRunning: true,
+      endTime: endTimeRef.current,
+    });
   }
 
   function UpdateTimer(newHours, newMinutes, newSeconds) {
@@ -124,6 +201,7 @@ function Timer() {
 
     audioRef.current.load();
     audioRef.current.volume = 0;
+
     audioRef.current
       .play()
       .then(() => {
@@ -138,15 +216,12 @@ function Timer() {
   function HandleInputOnChange(e, unit) {
     const value = e.target.value;
 
-    // Allow only up to 2 digits
     if (!/^\d{0,2}$/.test(value)) return;
 
     const num = Number(value);
 
-    // Restrict minutes and seconds to 0–59
     if (unit !== "hours" && num > 59) return;
 
-    // Update the appropriate state
     if (unit === "hours") {
       setHours(value);
     } else if (unit === "minutes") {
@@ -155,7 +230,6 @@ function Timer() {
       setSeconds(value);
     }
 
-    // Update the actual timer duration
     const newHours = unit === "hours" ? value : hours;
     const newMinutes = unit === "minutes" ? value : minutes;
     const newSeconds = unit === "seconds" ? value : seconds;
@@ -232,6 +306,7 @@ function Timer() {
       >
         {isRunning ? "| |" : "▶"}
       </button>
+
       <button className="reset-button" onClick={ResetTimer}>
         ↺
       </button>
@@ -251,10 +326,59 @@ function DeleteTimerButton({ id, onDelete }) {
 
 function TimerCard({ id, onDelete }) {
   const [isEditing, setIsEditing] = useState(false);
-  const [foldCount, setFoldCount] = useState(0);
-  const increment = () => setFoldCount((foldCount) => foldCount + 1);
-  const decrement = () =>
-    setFoldCount((foldCount) => (foldCount > 0 ? foldCount - 1 : 0));
+
+  // Each card has its own saved name and fold count.
+  const storageKey = `sourdough-card-${id}`;
+
+  const [cardState, setCardState] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey));
+
+      return {
+        name: saved?.name ?? "",
+        foldCount: saved?.foldCount ?? 0,
+      };
+    } catch (error) {
+      console.error("Failed to load timer card:", error);
+
+      return {
+        name: "",
+        foldCount: 0,
+      };
+    }
+  });
+
+  const { name, foldCount } = cardState;
+
+  // Save this card's name and fold count.
+  useEffect(() => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(cardState));
+    } catch (error) {
+      console.error("Failed to save timer card:", error);
+    }
+  }, [cardState, storageKey]);
+
+  const increment = () => {
+    setCardState((prev) => ({
+      ...prev,
+      foldCount: prev.foldCount + 1,
+    }));
+  };
+
+  const decrement = () => {
+    setCardState((prev) => ({
+      ...prev,
+      foldCount: Math.max(0, prev.foldCount - 1),
+    }));
+  };
+
+  const updateName = (e) => {
+    setCardState((prev) => ({
+      ...prev,
+      name: e.target.value,
+    }));
+  };
 
   const toggleEditing = () => {
     setIsEditing((prev) => !prev);
@@ -274,16 +398,26 @@ function TimerCard({ id, onDelete }) {
       <div className="timer-content">
         <div className="timerheader">
           <div className={isEditing ? "delete-visible" : "delete-hidden"}>
-            <DeleteTimerButton id={id} onDelete={onDelete}></DeleteTimerButton>
+            <DeleteTimerButton id={id} onDelete={onDelete} />
           </div>
-          <input type="text" placeholder="Timer Name" readOnly={!isEditing} />
+
+          <input
+            type="text"
+            placeholder="Timer Name"
+            value={name}
+            onChange={updateName}
+            disabled={!isEditing}
+          />
+
           <div className="stretchCounter">
             Stretch & Folds: <span className="fold-count">{foldCount}</span>
             <DecrementFoldsButton onClick={decrement} />
             <IncrementFoldsButton onClick={increment} />
           </div>
         </div>
-        <Timer />
+
+        {/* Pass this card's UUID to its timer */}
+        <Timer id={id} />
       </div>
     </article>
   );
@@ -309,24 +443,55 @@ function AddTimerButton({ onClick }) {
   );
 }
 
-/*change ids to be generated with randomUUID*/
 function MainContainer() {
-  const [timerList, setTimerList] = useState([]);
+  const [timerList, setTimerList] = useState(() => {
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem("sourdough-timer-list") || "[]",
+      );
+
+      if (!Array.isArray(saved)) return [];
+
+      return [
+        ...new Set(
+          saved.filter((id) => typeof id === "string" && id.length > 0),
+        ),
+      ];
+    } catch (error) {
+      console.error("Failed to load timer list:", error);
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem("sourdough-timer-list", JSON.stringify(timerList));
+  }, [timerList]);
 
   const appendTimer = () => {
     const newId = crypto.randomUUID();
-    setTimerList((prevTimers) => [...prevTimers, newId]);
+
+    setTimerList((prevTimers) => {
+      if (prevTimers.includes(newId)) {
+        return prevTimers;
+      }
+
+      return [...prevTimers, newId];
+    });
   };
 
   const deleteTimer = (id) => {
     setTimerList((prevTimers) =>
       prevTimers.filter((timerId) => timerId !== id),
     );
+
+    localStorage.removeItem(`sourdough-timer-${id}`);
+    localStorage.removeItem(`sourdough-card-${id}`);
   };
 
   return (
     <div className="maincontainer">
       <AddTimerButton onClick={appendTimer} />
+
       <TimerList timerList={timerList} onDelete={deleteTimer} />
     </div>
   );

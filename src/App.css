@@ -165,6 +165,11 @@ body {
   color: var(--text);
 }
 
+.timerheader input:disabled {
+  user-select: none;
+  cursor: default;
+}
+
 .timerheader > input:not(:read-only) {
   cursor: text;
   background: white;

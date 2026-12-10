@@ -260,11 +260,14 @@ body {
   font-weight: bold;
 }
 
+/* Time input colon alignment */
 #time-inputs > .timer-colon {
   transform: translateY(2px);
 }
 
-#timer-display > .timer-colon {
+/* Countdown and elapsed timer colon alignment */
+#timer-display > .timer-colon,
+#elapsed-display > .timer-colon {
   transform: translateY(-2px);
 }
 
@@ -273,7 +276,8 @@ body {
     transform: translateY(7px);
   }
 
-  #timer-display > .timer-colon {
+  #timer-display > .timer-colon,
+  #elapsed-display > .timer-colon {
     transform: translateY(-2px);
   }
 }
@@ -297,7 +301,9 @@ body {
   color: var(--text);
 }
 
-#timer-display > span {
+/* Countdown and elapsed timer text */
+#timer-display > span,
+#elapsed-display > span {
   font-size: 45px;
   color: var(--text);
 }
@@ -332,13 +338,15 @@ body {
   font-size: 1.5rem;
   font-weight: 600;
   line-height: 1;
-}
-
-.timer-fields input {
   width: 55px;
   min-width: 55px;
   border: 1px solid var(--border);
   border-radius: 6px;
+}
+
+/* Spacing after elapsed-time plus sign */
+#elapsed-display > .time-strings:first-child {
+  margin-right: 4px;
 }
 
 @media (max-width: 600px) {
@@ -429,7 +437,8 @@ body {
     font-size: 18px;
   }
 
-  #timer-display {
+  #timer-display,
+  #elapsed-display {
     margin-bottom: 10px;
   }
 

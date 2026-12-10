@@ -14,10 +14,12 @@ function DecrementFoldsButton({ onClick }) {
 }
 
 function Timer({ id }) {
-  // Each timer gets its own localStorage key based on its UUID.
   const storageKey = `sourdough-timer-${id}`;
 
-  // Load this timer's saved state.
+  // =========================================================
+  // RESTORE SAVED STATE
+  // =========================================================
+
   const [timerState] = useState(() => {
     try {
       const saved = localStorage.getItem(storageKey);
@@ -30,7 +32,6 @@ function Timer({ id }) {
 
   const savedState = timerState;
 
-  // Restore the timer's running state using its saved end time.
   const restoredEndTime = savedState?.endTime ?? null;
 
   const restoredIsRunning =
@@ -44,6 +45,28 @@ function Timer({ id }) {
       ? 0
       : (savedState?.remainingMS ?? 0);
 
+  // Determine whether the timer expired while the page was closed.
+  const expiredWhileClosed =
+    Boolean(savedState?.isRunning) &&
+    restoredEndTime !== null &&
+    restoredEndTime <= Date.now();
+
+  const restoredCompletedAt =
+    savedState?.completedAt ?? (expiredWhileClosed ? restoredEndTime : null);
+
+  const restoredElapsedIsRunning =
+    savedState?.elapsedIsRunning ?? restoredCompletedAt !== null;
+
+  const restoredElapsedStartTime =
+    savedState?.elapsedStartTime ??
+    (restoredElapsedIsRunning ? restoredCompletedAt : null);
+
+  const restoredElapsedMS =
+    restoredElapsedIsRunning && restoredElapsedStartTime !== null
+      ? Date.now() - restoredElapsedStartTime
+      : (savedState?.elapsedMS ??
+        (restoredCompletedAt !== null ? Date.now() - restoredCompletedAt : 0));
+
   const [hours, setHours] = useState(savedState?.hours ?? "00");
   const [minutes, setMinutes] = useState(savedState?.minutes ?? "00");
   const [seconds, setSeconds] = useState(savedState?.seconds ?? "00");
@@ -51,15 +74,125 @@ function Timer({ id }) {
   const [isRunning, setIsRunning] = useState(restoredIsRunning);
   const [remainingMS, setRemainingMS] = useState(restoredRemainingMS);
 
+  const [completedAt, setCompletedAt] = useState(restoredCompletedAt);
+
+  const [elapsedIsRunning, setElapsedIsRunning] = useState(
+    restoredElapsedIsRunning,
+  );
+
+  const [elapsedMS, setElapsedMS] = useState(restoredElapsedMS);
+
+  // =========================================================
+  // REFS
+  // =========================================================
+
   const initialEndTimeRef = useRef(
     savedState?.initialDuration ?? restoredRemainingMS,
   );
 
   const endTimeRef = useRef(restoredIsRunning ? restoredEndTime : null);
 
-  const audioRef = useRef(null);
+  const elapsedStartTimeRef = useRef(
+    restoredElapsedIsRunning ? restoredElapsedStartTime : null,
+  );
 
-  // Save this timer's state to its own localStorage key.
+  const audioRef = useRef(null);
+  const alarmPlayedRef = useRef(Boolean(savedState?.alarmPlayed));
+  const audioUnlockedRef = useRef(false);
+
+  // =========================================================
+  // AUDIO INITIALIZATION
+  // =========================================================
+
+  useEffect(() => {
+    const audio = new Audio(`${import.meta.env.BASE_URL}audio/AlarmSound.mp3`);
+
+    audio.preload = "auto";
+    audio.volume = 1;
+
+    audioRef.current = audio;
+
+    return () => {
+      audio.pause();
+      audioRef.current = null;
+    };
+  }, []);
+
+  // Unlock audio after a real user interaction.
+  useEffect(() => {
+    const unlockAudio = () => {
+      const audio = audioRef.current;
+
+      if (!audio || audioUnlockedRef.current) return;
+
+      audio.muted = true;
+
+      audio
+        .play()
+        .then(() => {
+          audio.pause();
+          audio.currentTime = 0;
+          audio.muted = false;
+          audioUnlockedRef.current = true;
+        })
+        .catch((error) => {
+          audio.muted = false;
+          console.error("Audio unlock failed:", error);
+        });
+    };
+
+    document.addEventListener("click", unlockAudio);
+
+    return () => {
+      document.removeEventListener("click", unlockAudio);
+    };
+  }, []);
+
+  function SetUpAlarmSound() {
+    const audio = audioRef.current;
+
+    if (!audio) return;
+
+    audio.muted = true;
+
+    audio
+      .play()
+      .then(() => {
+        audio.pause();
+        audio.currentTime = 0;
+        audio.muted = false;
+        audioUnlockedRef.current = true;
+      })
+      .catch((error) => {
+        audio.muted = false;
+        console.error("Audio initialization failed:", error);
+      });
+  }
+
+  async function PlayAlarmSound() {
+    const audio = audioRef.current;
+
+    if (!audio || alarmPlayedRef.current) return;
+
+    // Mark immediately so multiple interval updates cannot replay it.
+    alarmPlayedRef.current = true;
+
+    try {
+      audio.pause();
+      audio.currentTime = 0;
+      audio.muted = false;
+      audio.volume = 1;
+
+      await audio.play();
+    } catch (error) {
+      console.error("Alarm playback failed:", error);
+    }
+  }
+
+  // =========================================================
+  // SAVE STATE
+  // =========================================================
+
   function SaveTimerState(overrides = {}) {
     const stateToSave = {
       hours,
@@ -69,6 +202,11 @@ function Timer({ id }) {
       remainingMS,
       endTime: isRunning ? endTimeRef.current : null,
       initialDuration: initialEndTimeRef.current,
+      completedAt,
+      elapsedIsRunning,
+      elapsedMS,
+      elapsedStartTime: elapsedStartTimeRef.current,
+      alarmPlayed: alarmPlayedRef.current,
       ...overrides,
     };
 
@@ -79,38 +217,105 @@ function Timer({ id }) {
     }
   }
 
-  // Save when the timer's settings or running state change.
-  // We intentionally don't save on every 250ms countdown update.
   useEffect(() => {
     SaveTimerState();
-  }, [hours, minutes, seconds, isRunning]);
+  }, [
+    hours,
+    minutes,
+    seconds,
+    isRunning,
+    completedAt,
+    elapsedIsRunning,
+    elapsedMS,
+  ]);
+
+  // =========================================================
+  // COUNTDOWN EFFECT
+  // =========================================================
 
   useEffect(() => {
     if (!isRunning) return;
 
     const updateTimer = () => {
+      if (endTimeRef.current === null) return;
+
       const remainingTime = Math.max(0, endTimeRef.current - Date.now());
 
       setRemainingMS(remainingTime);
 
       if (remainingTime === 0) {
         endTimeRef.current = null;
+
+        const completionTime = Date.now();
+
         setRemainingMS(0);
+        setCompletedAt(completionTime);
+
+        // Start elapsed timer.
+        elapsedStartTimeRef.current = completionTime;
+        setElapsedMS(0);
+        setElapsedIsRunning(true);
+
         setIsRunning(false);
 
-        if (audioRef.current) {
-          audioRef.current.play().catch((err) => {
-            console.error("Mobile audio playback blocked:", err);
-          });
-        }
+        // Play the alarm once.
+        PlayAlarmSound();
       }
     };
 
     const intervalId = setInterval(updateTimer, 250);
+
     updateTimer();
 
     return () => clearInterval(intervalId);
   }, [isRunning]);
+
+  // =========================================================
+  // HANDLE TIMER EXPIRATION WHILE PAGE WAS CLOSED
+  // =========================================================
+
+  useEffect(() => {
+    if (!expiredWhileClosed || alarmPlayedRef.current) return;
+
+    // The timer expired while the page was closed.
+    // PlayAlarmSound will attempt playback, subject to browser policy.
+    PlayAlarmSound();
+
+    SaveTimerState({
+      isRunning: false,
+      remainingMS: 0,
+      endTime: null,
+      completedAt: restoredEndTime,
+      elapsedIsRunning: true,
+      elapsedMS: Date.now() - restoredEndTime,
+      elapsedStartTime: restoredEndTime,
+      alarmPlayed: true,
+    });
+  }, []);
+
+  // =========================================================
+  // ELAPSED TIMER EFFECT
+  // =========================================================
+
+  useEffect(() => {
+    if (!elapsedIsRunning) return;
+
+    const updateElapsedTime = () => {
+      if (elapsedStartTimeRef.current === null) return;
+
+      setElapsedMS(Date.now() - elapsedStartTimeRef.current);
+    };
+
+    updateElapsedTime();
+
+    const intervalId = setInterval(updateElapsedTime, 250);
+
+    return () => clearInterval(intervalId);
+  }, [elapsedIsRunning]);
+
+  // =========================================================
+  // TIMER CONTROLS
+  // =========================================================
 
   function StartTimer() {
     SetUpAlarmSound();
@@ -124,9 +329,19 @@ function Timer({ id }) {
       if (durationMS <= 0) return;
 
       initialEndTimeRef.current = durationMS;
+
       setRemainingMS(durationMS);
+
       endTimeRef.current = Date.now() + durationMS;
     }
+
+    alarmPlayedRef.current = false;
+
+    setCompletedAt(null);
+    setElapsedMS(0);
+    setElapsedIsRunning(false);
+
+    elapsedStartTimeRef.current = null;
 
     setIsRunning(true);
   }
@@ -137,22 +352,53 @@ function Timer({ id }) {
     const remaining = Math.max(0, endTimeRef.current - Date.now());
 
     setRemainingMS(remaining);
+
     endTimeRef.current = null;
 
-    const remainingHours = Math.floor(remaining / 3600000);
-    const remainingMinutes = Math.floor((remaining % 3600000) / 60000);
-    const remainingSeconds = Math.floor((remaining % 60000) / 1000);
+    setHours(String(Math.floor(remaining / 3600000)).padStart(2, "0"));
 
-    setHours(String(remainingHours).padStart(2, "0"));
-    setMinutes(String(remainingMinutes).padStart(2, "0"));
-    setSeconds(String(remainingSeconds).padStart(2, "0"));
+    setMinutes(
+      String(Math.floor((remaining % 3600000) / 60000)).padStart(2, "0"),
+    );
+
+    setSeconds(String(Math.floor((remaining % 60000) / 1000)).padStart(2, "0"));
 
     setIsRunning(false);
   }
 
+  function PauseElapsedTimer() {
+    if (!elapsedIsRunning || elapsedStartTimeRef.current === null) {
+      return;
+    }
+
+    const elapsed = Date.now() - elapsedStartTimeRef.current;
+
+    setElapsedMS(elapsed);
+
+    elapsedStartTimeRef.current = null;
+
+    setElapsedIsRunning(false);
+  }
+
+  function ResumeElapsedTimer() {
+    if (elapsedIsRunning) return;
+
+    elapsedStartTimeRef.current = Date.now() - elapsedMS;
+
+    setElapsedIsRunning(true);
+  }
+
   function ToggleTimer() {
+    SetUpAlarmSound();
+
     if (isRunning) {
       PauseTimer();
+    } else if (completedAt !== null) {
+      if (elapsedIsRunning) {
+        PauseElapsedTimer();
+      } else {
+        ResumeElapsedTimer();
+      }
     } else {
       StartTimer();
     }
@@ -168,18 +414,34 @@ function Timer({ id }) {
     setRemainingMS(duration);
     setIsRunning(true);
 
+    setCompletedAt(null);
+    setElapsedMS(0);
+    setElapsedIsRunning(false);
+
+    elapsedStartTimeRef.current = null;
+
+    alarmPlayedRef.current = false;
+
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
 
-    // Explicitly save because the timer might already be running.
     SaveTimerState({
       remainingMS: duration,
       isRunning: true,
       endTime: endTimeRef.current,
+      completedAt: null,
+      elapsedMS: 0,
+      elapsedIsRunning: false,
+      elapsedStartTime: null,
+      alarmPlayed: false,
     });
   }
+
+  // =========================================================
+  // INPUT HANDLING
+  // =========================================================
 
   function UpdateTimer(newHours, newMinutes, newSeconds) {
     if (isRunning) return;
@@ -190,27 +452,6 @@ function Timer({ id }) {
 
     setRemainingMS(durationMS);
     initialEndTimeRef.current = durationMS;
-  }
-
-  function SetUpAlarmSound() {
-    if (!audioRef.current) {
-      audioRef.current = new Audio(
-        `${import.meta.env.BASE_URL}audio/AlarmSound.mp3`,
-      );
-    }
-
-    audioRef.current.load();
-    audioRef.current.volume = 0;
-
-    audioRef.current
-      .play()
-      .then(() => {
-        audioRef.current.pause();
-        audioRef.current.currentTime = 0;
-      })
-      .catch((err) => console.log("Failed to set up audio:", err));
-
-    audioRef.current.volume = 1;
   }
 
   function HandleInputOnChange(e, unit) {
@@ -253,6 +494,10 @@ function Timer({ id }) {
     }
   }
 
+  // =========================================================
+  // TIMER DISPLAY
+  // =========================================================
+
   return (
     <article className="timerbody">
       {isRunning ? (
@@ -260,16 +505,40 @@ function Timer({ id }) {
           <span className="time-strings">
             {String(Math.floor(remainingMS / 3600000)).padStart(2, "0")}
           </span>
+
           <span className="timer-colon">:</span>
+
           <span className="time-strings">
             {String(Math.floor((remainingMS % 3600000) / 60000)).padStart(
               2,
               "0",
             )}
           </span>
+
           <span className="timer-colon">:</span>
+
           <span className="time-strings">
             {String(Math.floor((remainingMS % 60000) / 1000)).padStart(2, "0")}
+          </span>
+        </div>
+      ) : completedAt !== null ? (
+        <div id="elapsed-display" className="timer-fields">
+          <span className="time-strings">+</span>
+
+          <span className="time-strings">
+            {String(Math.floor(elapsedMS / 3600000)).padStart(2, "0")}
+          </span>
+
+          <span className="timer-colon">:</span>
+
+          <span className="time-strings">
+            {String(Math.floor((elapsedMS % 3600000) / 60000)).padStart(2, "0")}
+          </span>
+
+          <span className="timer-colon">:</span>
+
+          <span className="time-strings">
+            {String(Math.floor((elapsedMS % 60000) / 1000)).padStart(2, "0")}
           </span>
         </div>
       ) : (
@@ -281,7 +550,9 @@ function Timer({ id }) {
             onChange={(e) => HandleInputOnChange(e, "hours")}
             onBlur={() => HandleInputOnBlur("hours")}
           />
+
           <span className="timer-colon">:</span>
+
           <input
             type="text"
             maxLength={2}
@@ -289,7 +560,9 @@ function Timer({ id }) {
             onChange={(e) => HandleInputOnChange(e, "minutes")}
             onBlur={() => HandleInputOnBlur("minutes")}
           />
+
           <span className="timer-colon">:</span>
+
           <input
             type="text"
             maxLength={2}
@@ -301,10 +574,12 @@ function Timer({ id }) {
       )}
 
       <button
-        className={isRunning ? "pause-button" : "play-button"}
+        className={
+          isRunning || elapsedIsRunning ? "pause-button" : "play-button"
+        }
         onClick={ToggleTimer}
       >
-        {isRunning ? "| |" : "▶"}
+        {isRunning || elapsedIsRunning ? "| |" : "▶"}
       </button>
 
       <button className="reset-button" onClick={ResetTimer}>

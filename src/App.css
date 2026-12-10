@@ -471,3 +471,27 @@ body {
     background-color: var(--honey-gold);
   }
 }
+
+@media (max-width: 600px) {
+  /* Same font size for countdown and elapsed timer */
+  #timer-display > span,
+  #elapsed-display > span {
+    font-size: 36px;
+  }
+
+  #timer-display,
+  #elapsed-display {
+    gap: 2px;
+    padding-left: 4px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  /* Keep the plus sign slightly smaller */
+  #elapsed-display > .time-strings:first-child {
+    font-size: 30px;
+    margin-right: 1px;
+    flex-shrink: 0;
+  }
+}
